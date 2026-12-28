@@ -55,9 +55,9 @@ struct TrayEnvironment {
   var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   var applications: () -> Set<String> = running
   var authorized: () -> Bool = AXIsProcessTrusted
-  var idle: () -> Bool = camerasIdle
-  var available: () -> Bool = supported
+  var connect: () -> Bool = MenuSwitches.shared.connect
+  var managed: () -> Set<String> = { MenuSwitches.shared.owned }
+  var supported: (Set<String>) -> Set<String> = MenuSwitches.shared.supportedIDs
+  var change: (Set<String>) -> Bool = MenuSwitches.shared.apply
   var snapshot: () -> Set<String>? = { Bar.scan().map { Set($0.keys) } }
-  var activate: ([String], @escaping (Bool) -> Void) -> NSObject? = beginFilter
-  var release: (NSObject?) -> Void = endFilter
 }

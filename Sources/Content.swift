@@ -46,7 +46,14 @@ struct Content: View {
           }
           Divider()
         }
-        if tray.trusted {
+        if tray.trusted && !tray.connected {
+          Text(
+            "Для фонового скрытия выбери папку Preferences внутри group.com.apple.controlcenter. Traybar меняет только переключатели выбранных приложений."
+          )
+          .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+          Button("Выбрать папку…") { tray.requestFolder() }
+        }
+        if tray.trusted && tray.connected {
           Text("Какие значки скрыть?").font(.subheadline).foregroundStyle(.secondary)
           if tray.entries.isEmpty {
             Text("Нет доступных приложений").foregroundStyle(.secondary)
@@ -56,7 +63,9 @@ struct Content: View {
                 ForEach(tray.entries) { entry in
                   Toggle(
                     isOn: Binding(
-                      get: { tray.selected.contains(entry.id) },
+                      get: {
+                        tray.supportedIDs.contains(entry.id) && tray.selected.contains(entry.id)
+                      },
                       set: { on in
                         if on {
                           tray.selected.insert(entry.id)
@@ -71,6 +80,10 @@ struct Content: View {
                       Spacer()
                     }
                   }.toggleStyle(.switch).controlSize(.small).frame(height: 36)
+                    .disabled(!tray.supportedIDs.contains(entry.id))
+                    .help(
+                      tray.supportedIDs.contains(entry.id)
+                        ? entry.name : "У macOS нет доступного переключателя для этого приложения")
                 }
               }.padding(.horizontal, 2)
             }.frame(height: min(288, CGFloat(tray.entries.count) * 36))

@@ -8,7 +8,7 @@ func runRecoveryTests() {
   store.set(sampleIDs, forKey: "selection")
   store.set(Array(sampleIDs.reversed()), forKey: "iconOrder")
   var time = 10.0
-  var idle = true
+  var managed = Set<String>()
   var access = true
   var live = wanted.union([own])
   var visible = live
@@ -18,22 +18,16 @@ func runRecoveryTests() {
   env.uptime = { time }
   env.applications = { live }
   env.authorized = { access }
-  env.idle = { idle }
-  env.available = { true }
+  env.connect = { true }
+  env.supported = { $0 }
+  env.managed = { managed }
   env.snapshot = { visible }
-  env.activate = { allowed, callback in
-    let token = NSObject()
-    current = token
+  env.change = { hidden in
+    managed = hidden
+    current = hidden.isEmpty ? nil : NSObject()
     probes += 1
-    visible = Set(allowed)
-    DispatchQueue.main.async { callback(true) }
-    return token
-  }
-  env.release = { token in
-    if let token, token === current {
-      current = nil
-      visible = live
-    }
+    visible = live.subtracting(hidden)
+    return true
   }
   func waitUntil(_ description: String, _ check: () -> Bool) {
     let until = Date().addingTimeInterval(5)
@@ -43,6 +37,7 @@ func runRecoveryTests() {
     precondition(check(), description)
   }
   let t = Tray(defaults: store, environment: env)
+  t.connected = true
   func verify(_ expected: Set<String>, _ description: String) {
     t.tick()
     waitUntil(description) { t.active && !t.applying && t.applied == expected }
@@ -60,26 +55,10 @@ func runRecoveryTests() {
   precondition(current == nil)
   time += 2
   verify(wanted, "wake discards unsaved draft")
-  idle = false
-  t.tick()
-  t.tick()
-  precondition(current == nil && !t.active)
-  t.sleepNow()
-  t.wake()
-  time += 3
-  t.tick()
-  precondition(current == nil)
-  idle = true
-  t.tick()
-  precondition(current == nil)
-  time += 1
-  verify(wanted, "resume only after wake and camera release")
-  idle = false
-  t.tick()
-  idle = true
-  t.tick()
-  time += 1
-  verify(wanted, "camera busy then idle")
+  let held = probes
+  for _ in 0..<10 { t.tick() }
+  precondition(probes == held && managed == wanted)
+  print("PASS steady state does not rewrite switches")
   live.remove(sampleIDs[1])
   verify(wanted.intersection(live), "quit one app")
   live.insert(sampleIDs[1])
@@ -111,6 +90,7 @@ func runRecoveryTests() {
   print("PASS show all persists and order unchanged")
   store.set(false, forKey: "showAll")
   let pending = Tray(defaults: store, environment: env)
+  pending.connected = true
   pending.tick()
   waitUntil("initial activation") { pending.applying }
   pending.sleepNow()

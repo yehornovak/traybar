@@ -5,8 +5,7 @@ APP=.build/Traybar.app
 mkdir -p "$APP/Contents/MacOS"
 cp Info.plist "$APP/Contents/"
 export MACOSX_DEPLOYMENT_TARGET=27.0
-clang -fobjc-arc -Wall -c Sources/Bridge.m -o .build/Bridge.o
-swiftc -module-cache-path .build/Cache -swift-version 5 -import-objc-header Sources/Bridge.h Sources/*.swift .build/Bridge.o -framework CoreMediaIO -o "$APP/Contents/MacOS/Traybar"
+swiftc -module-cache-path .build/Cache -swift-version 5 Sources/*.swift -o "$APP/Contents/MacOS/Traybar"
 codesign --force -s "${TRAYBAR_SIGN_IDENTITY:--}" "$APP"
 codesign --verify --strict "$APP"
 installed="/Applications/Traybar.app"

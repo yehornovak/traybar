@@ -56,3 +56,26 @@ precondition(IconOrder.saving(moved, in: []) == moved)
 precondition(IconOrder.merged(moved, with: grid + ["new"]) == moved + ["new"])
 precondition(IconOrder.saving(["C", "A"], in: ["A", "inactive", "C"]) == ["C", "inactive", "A"])
 print("Reordering, row boundaries, absent apps and new apps passed.")
+
+func bytes(_ rows: [[String: Any]]) -> Data {
+  try! PropertyListSerialization.data(fromPropertyList: rows, format: .binary, options: 0)
+}
+func key(_ id: String) -> [String: Any] { ["bundle": ["_0": id]] }
+let rows: [[String: Any]] = [
+  key("demo"), ["isAllowed": true, "other": "preserved"], key("off"), ["isAllowed": false],
+  key(own), ["isAllowed": true], key("com.apple.test"), ["isAllowed": true], key("bad"),
+  ["isAllowed": 1],
+]
+precondition(SwitchTable(bytes([key("demo")])) == nil)
+precondition(SwitchTable(bytes(rows + rows))?.enabled("demo") == nil)
+var table = SwitchTable(bytes(rows))!
+for id in ["com.apple.test", own, "unknown", "bad"] {
+  precondition(!table.edit(id, enabled: false))
+}
+precondition(table.edit("demo", enabled: false))
+precondition(table.enabled("off") == false && table.enabled("demo") == false)
+precondition(table.edit("demo", enabled: true))
+let roundtrip =
+  try! PropertyListSerialization.propertyList(from: table.encoded()!, format: nil) as! NSArray
+precondition(roundtrip.isEqual(to: rows))
+print("PASS toggle, restoration, preserved metadata, duplicates and malformed switches")

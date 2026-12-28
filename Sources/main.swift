@@ -2,13 +2,13 @@ import AppKit
 import SwiftUI
 
 if CommandLine.arguments.contains("--check") {
-  precondition(
-    allowed(["a", "b", "com.apple.test"], hiding: ["a", own, "com.apple.test"]) == [
-      "b", "com.apple.test", own,
-    ])
-  print(
-    "MenuBarClientCore:", supported(), "camera idle:", camerasIdle(), "AX:", AXIsProcessTrusted())
-  print("Running test apps:", sampleIDs.filter { running().contains($0) })
+  let switches = MenuSwitches.shared
+  let connected = switches.connect()
+  print("AX:", AXIsProcessTrusted(), "switches:", connected, "managed:", switches.owned.count)
+  if connected {
+    let selected = Set(UserDefaults.standard.stringArray(forKey: "selection") ?? [])
+    print("No matching switch:", selected.subtracting(switches.supportedIDs(selected)).sorted())
+  }
   exit(0)
 }
 
@@ -60,13 +60,28 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
     iconOrder = IconOrder.saving(ids, in: iconOrder)
     defaults.set(iconOrder, forKey: "iconOrder")
   }
-  var handle: NSObject?
+  @Published var connected = false
+  @Published var supportedIDs = Set<String>()
+
+  func requestFolder() {
+    pop.performClose(nil)
+    connected = MenuSwitches.shared.request()
+    if connected {
+      recovery.availability(available: true, now: now)
+      if !recovery.enabled { _ = environment.change([]) }
+      scan()
+    } else {
+      note = "Нет доступа к папке Preferences. Проверь выбранную папку."
+    }
+    show()
+  }
   var generation = 0
+  private var incompatible = Set<String>()
   var baseline = Set<String>()
-  var apps = Set<String>()
+
   var timer: Timer?
   var menuRequest = 0
-  var pendingFilter: NSObject?
+
   private var scanVersion = 0
 
   func applicationDidFinishLaunching(_ notification: Notification) {
@@ -90,8 +105,10 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
       self, selector: #selector(wake), name: NSWorkspace.didWakeNotification, object: nil)
     timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick()
     }
+    connected = environment.connect()
     trusted = self.environment.authorized()
-    if recovery.enabled && trusted {
+    if connected && (!recovery.enabled || !trusted) { _ = environment.change([]) }
+    if recovery.enabled && trusted && connected {
       tick()
     } else {
       scan()
@@ -126,7 +143,9 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
   @objc func wake() {
     recovery.wake(now: now)
   }
-  func applicationWillTerminate(_ notification: Notification) { reset() }
+  func applicationWillTerminate(_ notification: Notification) {
+    if item != nil && connected { reset() }
+  }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
     if editing { scan() }
@@ -171,7 +190,7 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
     guard !loading, !applying else { return }
     trusted = self.environment.authorized()
     note = ""
-    guard trusted else {
+    guard trusted && connected else {
       ready = false
       entries = []
       return
@@ -197,7 +216,9 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
         }
         // Hidden apps are absent from MenuBarAgent. Merge them without lifting the filter.
         self.baseline = knownItems(
-          visible: ids, applied: self.applied, running: self.environment.applications())
+          visible: ids, applied: self.applied.union(self.environment.managed()),
+          running: self.environment.applications())
+        self.supportedIDs = self.environment.supported(self.baseline).subtracting(self.incompatible)
         self.entries = self.baseline.compactMap(Entry.init).sorted {
           $0.name.localizedStandardCompare($1.name) == .orderedAscending
         }
@@ -206,9 +227,9 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
         if automatic && !self.recovery.sleeping {
           let target = self.recovery.target(running: self.environment.applications(), now: self.now)
             .intersection(
-              self.baseline)
+              self.supportedIDs)
           if !target.isEmpty {
-            self.replaceFilter(target, userEdit: false)
+            self.applySwitches(target, userEdit: false)
           } else {
             self.recovery.retry(now: self.now)
           }
@@ -216,7 +237,7 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
       }
     }
   }
-  var chosen: Set<String> { selected.intersection(entries.map(\.id)) }
+  var chosen: Set<String> { selected.intersection(entries.map(\.id)).intersection(supportedIDs) }
 
   func reset(_ message: String = "") {
     if !editing { pop.performClose(nil) }
@@ -224,16 +245,13 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
     scanVersion += 1
     loading = false
     menuRequest += 1
-    self.environment.release(pendingFilter)
-    pendingFilter = nil
-    self.environment.release(handle)
-    handle = nil
+    let restored = !connected || environment.change([])
     active = false
     applying = false
     applied = []
     selected = recovery.desired
     editing = true
-    note = message
+    note = restored ? message : "Проверь доступ к папке и верни значки в настройках строки меню."
     resize()
   }
 
@@ -253,75 +271,86 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
       back()
       return
     }
-    replaceFilter(target, userEdit: true)
+    applySwitches(target, userEdit: true)
   }
 
-  func replaceFilter(_ target: Set<String>, userEdit: Bool) {
-    guard !applying, !recovery.sleeping, self.environment.available(), self.environment.idle(),
-      self.environment.authorized()
-    else {
-      note = "Скрытие недоступно. Проверь доступ и камеру."
+  func applySwitches(_ target: Set<String>, userEdit: Bool) {
+    guard !applying, !recovery.sleeping, connected, environment.authorized() else {
+      note = "Проверь доступ к переключателям и универсальный доступ."
       resize()
       return
     }
     generation += 1
     let request = generation
     let current = self.environment.applications()
-    let initial = FilterCheck(baseline: baseline.intersection(current), hidden: target)
+    let required = baseline.intersection(current)
+    let initial = FilterCheck(baseline: required, hidden: target)
     let draft = selected
     let wasActive = active
     applying = true
     note = ""
-    pendingFilter = environment.activate(allowed(current, hiding: target)) { [weak self] ok in
-      guard let self, self.generation == request, let updated = self.pendingFilter else { return }
-      self.pendingFilter = nil
-      guard ok else {
-        self.environment.release(updated)
-        self.applying = false
-        self.recovery.retry(now: self.now)
-        self.note = "Не удалось изменить выбор."
-        self.resize()
-        return
-      }
-      // Keep the old assertion until the replacement is live.
-      let old = self.handle
-      self.handle = updated
-      self.apps = current
-      self.environment.release(old)
-      Bar.worker.async {
-        var check = initial
-        let deadline = ProcessInfo.processInfo.systemUptime + 3.5
-        while ProcessInfo.processInfo.systemUptime < deadline {
-          Thread.sleep(forTimeInterval: 0.16)
-          guard let ids = self.environment.snapshot(), check.confirmed(ids) else { continue }
-          DispatchQueue.main.async {
-            guard self.generation == request else { return }
-            self.recovery.succeeded()
-            self.applied = target
-            self.active = true
-            self.applying = false
-            if userEdit { self.saveSelection(draft) }
-            if userEdit || !wasActive {
-              self.editing = false
-              if self.pop.isShown { self.show() }
-            }
-            self.resize()
-          }
-          return
+    guard environment.change(target) else {
+      recovery.retry(now: now)
+      reset("Не удалось изменить переключатели. Проверь доступ к папке.")
+      connected = environment.connect()
+      return
+    }
+    supportedIDs.formUnion(target)
+    Bar.worker.async {
+      var check = initial
+      var previous: Set<String>?
+      var stable: Set<String>?
+      let deadline = ProcessInfo.processInfo.systemUptime + 3.5
+      while ProcessInfo.processInfo.systemUptime < deadline {
+        Thread.sleep(forTimeInterval: 0.16)
+        guard let ids = self.environment.snapshot() else {
+          previous = nil
+          stable = nil
+          continue
         }
+        stable = ids == previous ? ids : nil
+        previous = ids
+        guard check.confirmed(ids) else { continue }
         DispatchQueue.main.async {
           guard self.generation == request else { return }
-          self.recovery.retry(now: self.now)
-          self.reset("Не удалось проверить скрытие. Значки возвращены.")
+          self.recovery.succeeded()
+          self.applied = target
+          self.active = true
+          self.applying = false
+          if userEdit { self.saveSelection(draft) }
+          if userEdit || !wasActive {
+            self.editing = false
+            if self.pop.isShown { self.show() }
+          }
+          self.resize()
         }
+        return
       }
-    }
-    if pendingFilter == nil {
-      applying = false
-      recovery.retry(now: now)
-      note = "Фильтр недоступен."
-      resize()
-      return
+      let last = stable
+      DispatchQueue.main.async {
+        guard self.generation == request else { return }
+        if let last, required.subtracting(target).union([own]).isSubset(of: last) {
+          let refused = target.intersection(last)
+          let confirmed = target.subtracting(refused)
+          if !refused.isEmpty {
+            self.incompatible.formUnion(refused)
+            self.supportedIDs.subtract(refused)
+            if !confirmed.isEmpty && self.environment.change(confirmed) {
+              self.applied = confirmed
+              self.active = true
+              self.applying = false
+              self.recovery.succeeded()
+              if userEdit { self.saveSelection(draft.subtracting(refused)) }
+              self.editing = true
+              self.note = "macOS не скрыла часть значков. Их переключатели восстановлены."
+              self.resize()
+              return
+            }
+          }
+        }
+        self.recovery.retry(now: self.now)
+        self.reset("Не удалось проверить скрытие. Значки возвращены.")
+      }
     }
     DispatchQueue.main.asyncAfter(deadline: .now() + 6) {
       if self.generation == request && self.applying {
@@ -337,13 +366,13 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
     let authorized = self.environment.authorized()
     let regained = authorized && !trusted
     if trusted != authorized { trusted = authorized }
-    let idle =
-      (!recovery.enabled && handle == nil && pendingFilter == nil) || self.environment.idle()
-    recovery.availability(available: authorized && idle, now: now)
-    if !authorized || !idle {
-      if handle != nil || pendingFilter != nil || loading {
-        reset(authorized ? "Скрытие возобновится, когда камера освободится." : "")
-      }
+    recovery.availability(available: authorized && connected, now: now)
+    if regained && !connected && item != nil {
+      requestFolder()
+      return
+    }
+    if !authorized || !connected {
+      if active || applying || loading { reset() }
       if !authorized {
         ready = false
         entries = []
@@ -375,18 +404,17 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
       entries.removeAll { !current.contains($0.id) }
       resize()
     }
-    let added = target.subtracting(applied)
-    if !added.isEmpty {
-      // An app may launch before its status item is published. Keep its
-      // identifier out of the allow list, even while the item is loading.
+    let candidates = target.subtracting(applied).subtracting(incompatible)
+    guard !candidates.isEmpty else { return }
+    let added = environment.supported(candidates)
+    guard !added.isEmpty else { return }
+    do {
       let existing = Set(entries.map(\.id))
       entries.append(contentsOf: added.subtracting(existing).compactMap(Entry.init))
       entries.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
       baseline.formUnion(added)
     }
-    if !added.isEmpty || !current.isSubset(of: apps) {
-      replaceFilter(target, userEdit: false)
-    }
+    applySwitches(remaining.union(added), userEdit: false)
   }
   @objc func runCommand(_ sender: NSMenuItem) {
     guard let row = sender.representedObject as? HiddenMenu.Row, row.enabled else { return }
