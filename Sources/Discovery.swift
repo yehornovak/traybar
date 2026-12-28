@@ -2,9 +2,6 @@ import AppKit
 import ApplicationServices
 
 let own = "com.yehornovak.traybar"
-let sampleIDs = [
-  "com.bitwarden.desktop", "com.anthropic.claudefordesktop", "com.yehornovak.shakedrop",
-]
 func running() -> Set<String> {
   Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier)).union([own])
 }

@@ -7,6 +7,7 @@ if CommandLine.arguments.contains("--check") {
   print("AX:", AXIsProcessTrusted(), "switches:", connected, "managed:", switches.owned.count)
   if connected {
     let selected = Set(UserDefaults.standard.stringArray(forKey: "selection") ?? [])
+    print("Temporary owners:", switches.temporaryIDs)
     print("No matching switch:", selected.subtracting(switches.supportedIDs(selected)).sorted())
   }
   exit(0)
@@ -142,6 +143,19 @@ final class Tray: NSObject, NSApplicationDelegate, ObservableObject {
   }
   @objc func wake() {
     recovery.wake(now: now)
+  }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard item != nil, connected, MenuSwitches.shared.hasTemporaryLocation else {
+      return .terminateNow
+    }
+    timer?.invalidate()
+    recovery.pause()
+    reset()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) {
+      MenuSwitches.shared.finishRestore()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
   }
   func applicationWillTerminate(_ notification: Notification) {
     if item != nil && connected { reset() }

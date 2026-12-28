@@ -4,6 +4,7 @@ func runRecoveryTests() {
   let suite = "Traybar.Tests." + UUID().uuidString
   let store = UserDefaults(suiteName: suite)!
   defer { store.removePersistentDomain(forName: suite) }
+  let sampleIDs = ["org.example.alpha", "org.example.beta", "org.example.gamma"]
   let wanted = Set(sampleIDs)
   store.set(sampleIDs, forKey: "selection")
   store.set(Array(sampleIDs.reversed()), forKey: "iconOrder")
