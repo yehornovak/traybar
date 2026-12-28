@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>Traybar</string>
+<key>CFBundleName</key><string>Traybar</string>
+<key>CFBundleIdentifier</key><string>com.yehornovak.traybar</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>6</string>
+<key>CFBundleShortVersionString</key><string>0.6</string>
+<key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>LSUIElement</key><true/>
+<key>NSAccessibilityUsageDescription</key><string>Traybar uses Accessibility to find menu bar icons and open their menus.</string>
+</dict></plist>
