@@ -1,7 +1,11 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 if CommandLine.arguments.contains("--check") {
+  print(
+    "Login enabled:", SMAppService.mainApp.status == .enabled, "approval:",
+    SMAppService.mainApp.status == .requiresApproval)
   let switches = MenuSwitches.shared
   let connected = switches.connect()
   print("AX:", AXIsProcessTrusted(), "switches:", connected, "managed:", switches.owned.count)

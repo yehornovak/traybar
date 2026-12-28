@@ -3,10 +3,12 @@ import SwiftUI
 struct IconGrid: View {
   @ObservedObject var tray: Tray
   private final class Drag: ObservableObject {
+    @Published var hovered: String?
     @Published var lifted: String?
     @Published var location = CGPoint.zero
     @Published var destination = 0
   }
+
   @StateObject private var drag = Drag()
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   static let pitch: CGFloat = 40
@@ -29,8 +31,13 @@ struct IconGrid: View {
         let center = Self.center(index)
         Image(nsImage: item.icon)
           .resizable().frame(width: 30, height: 30)
-          .scaleEffect(dragging && !reduceMotion ? 1.09 : 1)
+          .scaleEffect(
+            reduceMotion
+              ? 1 : (dragging ? 1.1 : (drag.hovered == item.id && drag.lifted == nil ? 1.055 : 1))
+          )
           .shadow(color: .black.opacity(dragging ? 0.25 : 0), radius: 4, y: 2)
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: dragging)
+          .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: drag.hovered)
           .frame(width: 38, height: 38).contentShape(Rectangle())
           .gesture(
             DragGesture(minimumDistance: 4, coordinateSpace: .named("icons"))
@@ -52,6 +59,13 @@ struct IconGrid: View {
               }
               .exclusively(before: TapGesture().onEnded { tray.openMenu(item.id) })
           )
+          .onHover { inside in
+            if inside {
+              drag.hovered = item.id
+            } else if drag.hovered == item.id {
+              drag.hovered = nil
+            }
+          }
           .help(item.name)
           .accessibilityLabel(item.name)
           .accessibilityAddTraits(.isButton)
@@ -62,11 +76,14 @@ struct IconGrid: View {
           }
           .position(dragging ? drag.location : center)
           .animation(dragging || reduceMotion ? nil : .easeOut(duration: 0.14), value: index)
+          .animation(dragging || reduceMotion ? nil : .easeOut(duration: 0.15), value: dragging)
+          .transition(reduceMotion ? .identity : .scale(scale: 0.82).combined(with: .opacity))
           .zIndex(dragging ? 1 : 0)
       }
     }
     .frame(width: size.width, height: size.height, alignment: .topLeading)
     .coordinateSpace(name: "icons")
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: Set(ids))
     .onChange(of: ids) { _, _ in drag.lifted = nil }
   }
 }

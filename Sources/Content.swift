@@ -2,6 +2,7 @@ import SwiftUI
 
 struct Content: View {
   @ObservedObject var tray: Tray
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   var body: some View {
     if tray.editing {
       VStack(alignment: .leading, spacing: 12) {
@@ -12,7 +13,7 @@ struct Content: View {
             } label: {
               Image(systemName: "chevron.left").frame(width: 20, height: 20)
             }
-            .buttonStyle(.plain).accessibilityLabel("Назад").help("Назад без изменений")
+            .buttonStyle(PanelButton()).accessibilityLabel("Назад").help("Назад без изменений")
           }
           Text(tray.active ? "Параметры" : "Traybar").font(.headline)
           Spacer()
@@ -21,12 +22,12 @@ struct Content: View {
             tray.scan()
           } label: {
             Image(systemName: "arrow.clockwise")
-          }.buttonStyle(.plain).help("Обновить список")
+          }.buttonStyle(PanelButton()).help("Обновить список")
           Button {
             tray.quit()
           } label: {
             Image(systemName: "power").accessibilityLabel("Завершить Traybar")
-          }.buttonStyle(.plain).help("Завершить Traybar")
+          }.buttonStyle(PanelButton()).help("Завершить Traybar")
         }
         if !tray.note.isEmpty {
           Text(tray.note).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
@@ -86,9 +87,12 @@ struct Content: View {
                         ? entry.name : "У macOS нет доступного переключателя для этого приложения")
                 }
               }.padding(.horizontal, 2)
+                .animation(
+                  reduceMotion ? nil : .easeInOut(duration: 0.18), value: tray.entries.map(\.id))
             }.frame(height: min(288, CGFloat(tray.entries.count) * 36))
           }
           Divider()
+          LoginSetting()
           Button {
             tray.applySelection()
           } label: {
@@ -97,7 +101,10 @@ struct Content: View {
           }.buttonStyle(.borderedProminent).controlSize(.large)
             .disabled(!tray.ready || (!tray.active && tray.chosen.isEmpty) || tray.loading)
         }
-      }.padding(16).frame(width: 310).disabled(tray.applying)
+      }.padding(16).frame(width: 310)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tray.note)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: tray.chosen.isEmpty)
+        .disabled(tray.applying)
     } else {
       HStack(spacing: 6) {
         IconGrid(tray: tray)
@@ -106,9 +113,20 @@ struct Content: View {
           tray.editSelection()
         } label: {
           Image(systemName: "slider.horizontal.3").frame(width: 26, height: 28)
-        }.buttonStyle(.plain).accessibilityLabel("Параметры").help("Параметры").disabled(
+        }.buttonStyle(PanelButton()).accessibilityLabel("Параметры").help("Параметры").disabled(
           tray.applying)
       }.padding(10)
     }
+  }
+}
+
+private struct PanelButton: ButtonStyle {
+  @Environment(\.accessibilityReduceMotion) private var reduced
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label
+      .contentShape(Rectangle())
+      .opacity(configuration.isPressed ? 0.58 : 1)
+      .scaleEffect(configuration.isPressed && !reduced ? 0.91 : 1)
+      .animation(reduced ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
   }
 }

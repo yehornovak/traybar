@@ -7,7 +7,54 @@ final class TrayPanel: NSPanel {
   private var host: NSHostingController<Content>!
   private var outside: Any?
   private var anchor = NSPoint.zero
-  var isShown: Bool { isVisible }
+  private var closing = false
+  private var motion: Timer?
+  private var goal: NSRect?
+  private var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+  var isShown: Bool { isVisible && !closing }
+
+  // One interruptible transition keeps the top edge anchored under the arrows.
+  private func transition(to target: NSRect, opacity: CGFloat, duration: TimeInterval) {
+    motion?.invalidate()
+    let start = frame
+    let from = alphaValue
+    let clock = ProcessInfo.processInfo.systemUptime
+    goal = target
+    func apply(_ amount: CGFloat) {
+      let eased = 1 - pow(1 - amount, 3)
+      let rect = CGRect(
+        x: start.minX + (target.minX - start.minX) * eased,
+        y: start.minY + (target.minY - start.minY) * eased,
+        width: start.width + (target.width - start.width) * eased,
+        height: start.height + (target.height - start.height) * eased
+      ).integral
+      if frame != rect { setFrame(rect, display: true) }
+      alphaValue = from + (opacity - from) * eased
+      if amount >= 1 {
+        motion?.invalidate()
+        motion = nil
+        goal = nil
+        if closing {
+          orderOut(nil)
+          closing = false
+          ignoresMouseEvents = false
+        } else {
+          host.view.frame = CGRect(origin: .zero, size: target.size)
+        }
+      }
+    }
+    if reduced || (start == target && from == opacity) {
+      apply(1)
+      return
+    }
+    let timer = Timer(timeInterval: 1.0 / 90, repeats: true) { _ in
+      MainActor.assumeIsolated {
+        apply(min(1, (ProcessInfo.processInfo.systemUptime - clock) / duration))
+      }
+    }
+    motion = timer
+    RunLoop.main.add(timer, forMode: .common)
+  }
   init() {
     super.init(
       contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
@@ -42,13 +89,37 @@ final class TrayPanel: NSPanel {
       anchor.y - 20, f.maxY - max(NSStatusBar.system.thickness, screen.safeAreaInsets.top) - 6)
     let newFrame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
       .integral
-    if newFrame != frame { setFrame(newFrame, display: true) }
-    host.view.frame = CGRect(origin: .zero, size: newFrame.size)
+    if !isVisible {
+      setFrame(newFrame, display: false)
+      host.view.frame = CGRect(origin: .zero, size: newFrame.size)
+    } else if !closing && (goal ?? frame) != newFrame {
+      if !reduced {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0.12
+        fade.toValue = 1
+        fade.duration = 0.2
+        host.view.layer?.add(fade, forKey: "content")
+      }
+      transition(to: newFrame, opacity: 1, duration: 0.21)
+    }
   }
   func present(at point: NSPoint) {
     anchor = point
+    let opening = !isVisible || closing
+    if opening {
+      motion?.invalidate()
+      goal = nil
+      closing = false
+      ignoresMouseEvents = false
+    }
     position()
+    let target = goal ?? frame
+    if !isVisible && !reduced {
+      alphaValue = 0
+      setFrame(target.offsetBy(dx: 0, dy: 5), display: false)
+    }
     makeKeyAndOrderFront(nil)
+    if opening { transition(to: target, opacity: 1, duration: 0.16) }
     if outside == nil {
       outside = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
         [weak self] event in
@@ -65,6 +136,9 @@ final class TrayPanel: NSPanel {
       NSEvent.removeMonitor(outside)
       self.outside = nil
     }
-    orderOut(nil)
+    guard isShown else { return }
+    closing = true
+    ignoresMouseEvents = true
+    transition(to: frame, opacity: 0, duration: 0.11)
   }
 }
